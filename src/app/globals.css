@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+:root {
+  --mandiri-navy: #003D79;
+  --mandiri-navy-dark: #002855;
+  --mandiri-gold: #FFB700;
+  --mandiri-gold-hover: #E5A400;
+  --mandiri-sky: #00AEEF;
+}
+
+body {
+  background-color: #F4F7FA;
+  color: #0F172A;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Custom subtle scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
