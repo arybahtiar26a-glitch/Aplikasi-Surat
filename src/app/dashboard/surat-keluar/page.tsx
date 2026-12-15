@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import DocumentScannerModal from '@/components/DocumentScannerModal'
 import {
   Send,
   Plus,
@@ -11,6 +12,7 @@ import {
   Trash2,
   X,
   Loader2,
+  Camera,
 } from 'lucide-react'
 
 interface Classification {
@@ -39,6 +41,7 @@ export default function SuratKeluarPage() {
   const [search, setSearch] = useState('')
 
   const [showModal, setShowModal] = useState(false)
+  const [showScanner, setShowScanner] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [letterNumber, setLetterNumber] = useState('')
   const [recipient, setRecipient] = useState('')
@@ -318,14 +321,29 @@ export default function SuratKeluarPage() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  File Arsip Surat (PDF / Word / Gambar)
+                  Scan / File Arsip Surat (PDF / Word / Gambar)
                 </label>
-                <input
-                  type="file"
-                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
-                  onChange={(e) => setFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#003D79]/10 file:text-[#003D79]"
-                />
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="file"
+                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                    onChange={(e) => setFile(e.target.files?.[0] || null)}
+                    className="flex-1 text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#003D79]/10 file:text-[#003D79]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowScanner(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#FFB700] text-[#003D79] hover:bg-[#f0ac00] rounded-lg shrink-0 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" />
+                    Scan Kamera
+                  </button>
+                </div>
+                {file && (
+                  <p className="text-xs text-emerald-700 font-medium mt-1.5">
+                    File siap diunggah: {file.name} ({(file.size / 1024).toFixed(0)} KB)
+                  </p>
+                )}
               </div>
 
               <div className="pt-2 flex justify-end gap-2">
@@ -349,6 +367,12 @@ export default function SuratKeluarPage() {
           </div>
         </div>
       )}
+
+      <DocumentScannerModal
+        isOpen={showScanner}
+        onClose={() => setShowScanner(false)}
+        onCaptureComplete={(scannedFile) => setFile(scannedFile)}
+      />
     </div>
   )
 }
