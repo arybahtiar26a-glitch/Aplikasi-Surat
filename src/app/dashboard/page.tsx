@@ -1,208 +1,437 @@
-import Link from 'next/link'
-import { createClient } from '@/lib/supabase/server'
+'use client'
+
+import { useState, useEffect, useCallback } from 'react'
+import { createClient } from '@/lib/supabase/client'
+import DocumentScannerModal from '@/components/DocumentScannerModal'
 import {
   Inbox,
-  Send,
-  GitPullRequest,
-  Archive,
   Plus,
-  ArrowUpRight,
-  Clock,
-  CheckCircle2,
+  Search,
   FileText,
+  ExternalLink,
+  Trash2,
+  X,
+  Loader2,
+  Camera,
 } from 'lucide-react'
 
-export default async function DashboardHomePage() {
-  const supabase = await createClient()
+interface Classification {
+  id: number
+  code: string
+  name: string
+}
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+interface IncomingLetter {
+  id: number
+  agenda_number: string
+  letter_number: string
+  sender: string
+  subject: string
+  letter_date: string
+  received_date: string
+  classification_id: number | null
+  file_url: string | null
+  status: string
+  classifications?: Classification | null
+}
 
-  const [
-    { data: profile },
-    { count: incomingCount },
-    { count: outgoingCount },
-    { count: pendingDispCount },
-    { count: archiveCount },
-    { data: recentIncoming },
-  ] = await Promise.all([
-    supabase.from('profiles').select('full_name, jabatan, role').eq('id', user?.id ?? '').single(),
-    supabase.from('incoming_letters').select('*', { count: 'exact', head: true }),
-    supabase.from('outgoing_letters').select('*', { count: 'exact', head: true }),
-    supabase
-      .from('dispositions')
-      .select('*', { count: 'exact', head: true })
-      .neq('status', 'selesai'),
-    supabase.from('archives').select('*', { count: 'exact', head: true }),
-    supabase
-      .from('incoming_letters')
-      .select('id, agenda_number, subject, sender, received_date, status')
-      .order('id', { ascending: false })
-      .limit(5),
-  ])
+export default function SuratMasukPage() {
+  const supabase = createClient()
+  const [letters, setLetters] = useState<IncomingLetter[]>([])
+  const [classifications, setClassifications] = useState<Classification[]>([])
+  const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [filterStatus, setFilterStatus] = useState('semua')
 
-  const totalAllArchives = (incomingCount || 0) + (outgoingCount || 0) + (archiveCount || 0)
+  const [showModal, setShowModal] = useState(false)
+  const [showScanner, setShowScanner] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [agendaNumber, setAgendaNumber] = useState('')
+  const [letterNumber, setLetterNumber] = useState('')
+  const [sender, setSender] = useState('')
+  const [subject, setSubject] = useState('')
+  const [letterDate, setLetterDate] = useState('')
+  const [receivedDate, setReceivedDate] = useState('')
+  const [classificationId, setClassificationId] = useState('')
+  const [file, setFile] = useState<File | null>(null)
 
-  const stats = [
-    {
-      label: 'Surat Masuk',
-      value: incomingCount || 0,
-      href: '/dashboard/surat-masuk',
-      icon: Inbox,
-      accent: 'border-t-4 border-t-[#003D79]',
-      iconBg: 'bg-[#003D79]/10 text-[#003D79]',
-    },
-    {
-      label: 'Surat Keluar',
-      value: outgoingCount || 0,
-      href: '/dashboard/surat-keluar',
-      icon: Send,
-      accent: 'border-t-4 border-t-[#00AEEF]',
-      iconBg: 'bg-[#00AEEF]/15 text-[#0077A8]',
-    },
-    {
-      label: 'Disposisi Aktif',
-      value: pendingDispCount || 0,
-      href: '/dashboard/disposisi',
-      icon: GitPullRequest,
-      accent: 'border-t-4 border-t-[#FFB700]',
-      iconBg: 'bg-[#FFB700]/20 text-[#9A6B00]',
-    },
-    {
-      label: 'Total Arsip Digital',
-      value: totalAllArchives,
-      href: '/dashboard/arsip',
-      icon: Archive,
-      accent: 'border-t-4 border-t-emerald-600',
-      iconBg: 'bg-emerald-50 text-emerald-700',
-    },
-  ]
+  const fetchData = useCallback(async () => {
+    setLoading(true)
+    const [{ data: lettersData }, { data: classData }] = await Promise.all([
+      supabase
+        .from('incoming_letters')
+        .select('*, classifications(id, code, name)')
+        .order('id', { ascending: false }),
+      supabase.from('classifications').select('id, code, name').order('code', { ascending: true }),
+    ])
+
+    setLetters((lettersData as IncomingLetter[]) || [])
+    setClassifications(classData || [])
+    setLoading(false)
+  }, [supabase])
+
+  useEffect(() => {
+    const today = new Date().toISOString().split('T')[0]
+    setLetterDate(today)
+    setReceivedDate(today)
+    fetchData()
+  }, [fetchData])
+
+  const openAddModal = () => {
+    const year = new Date().getFullYear()
+    const nextNum = String(letters.length + 1).padStart(3, '0')
+    const today = new Date().toISOString().split('T')[0]
+    setAgendaNumber(`${nextNum}/SM/${year}`)
+    setLetterNumber('')
+    setSender('')
+    setSubject('')
+    setLetterDate(today)
+    setReceivedDate(today)
+    setClassificationId(classifications[0]?.id ? String(classifications[0].id) : '')
+    setFile(null)
+    setShowModal(true)
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSubmitting(true)
+
+    try {
+      let uploadedFileUrl: string | null = null
+
+      if (file) {
+        const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+        const filePath = `surat-masuk/${Date.now()}_${cleanName}`
+        const { error: uploadError } = await supabase.storage
+          .from('surat-files')
+          .upload(filePath, file)
+
+        if (uploadError) {
+          alert('Gagal mengunggah lampiran: ' + uploadError.message)
+          setSubmitting(false)
+          return
+        }
+
+        const { data: urlData } = supabase.storage.from('surat-files').getPublicUrl(filePath)
+        uploadedFileUrl = urlData.publicUrl
+      }
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+
+      const { error } = await supabase.from('incoming_letters').insert({
+        agenda_number: agendaNumber,
+        letter_number: letterNumber,
+        sender,
+        subject,
+        letter_date: letterDate,
+        received_date: receivedDate,
+        classification_id: classificationId ? Number(classificationId) : null,
+        file_url: uploadedFileUrl,
+        status: 'baru',
+        created_by: user?.id ?? null,
+      })
+
+      if (error) {
+        alert('Gagal menyimpan surat masuk: ' + error.message)
+        setSubmitting(false)
+        return
+      }
+
+      setShowModal(false)
+      fetchData()
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleDelete = async (id: number) => {
+    if (!confirm('Hapus surat masuk ini?')) return
+    await supabase.from('incoming_letters').delete().eq('id', id)
+    fetchData()
+  }
+
+  const filteredLetters = letters.filter((l) => {
+    const q = search.toLowerCase()
+    const matchSearch =
+      l.agenda_number.toLowerCase().includes(q) ||
+      l.letter_number.toLowerCase().includes(q) ||
+      l.sender.toLowerCase().includes(q) ||
+      l.subject.toLowerCase().includes(q)
+    const matchStatus = filterStatus === 'semua' || l.status === filterStatus
+    return matchSearch && matchStatus
+  })
 
   return (
     <div className="space-y-6">
-      {/* Hero Banner Korporat */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#002855] via-[#003D79] to-[#00529B] text-white p-6 sm:p-8 shadow-lg">
-        {/* Pita Gold di Sisi Bawah Banner */}
-        <div className="absolute bottom-0 inset-x-0 h-1.5 bg-gradient-to-r from-[#FFB700] via-[#FFCC33] to-[#00AEEF]" />
-        <div className="absolute -right-12 -top-12 w-56 h-56 rounded-full bg-[#00AEEF]/15 blur-2xl pointer-events-none" />
-
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/10 text-[#FFB700] border border-white/15 mb-3">
-              {profile?.jabatan || 'Administrator'} •{' '}
-              <span className="uppercase">{profile?.role || 'Admin'}</span>
-            </span>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-              Selamat Datang, {profile?.full_name || 'Pengguna'}
-            </h1>
-            <p className="text-sm text-blue-100/85 mt-1 max-w-xl">
-              Pantau arus surat masuk, penerbitan surat keluar, tindak lanjut disposisi, serta pusat
-              arsip digital secara terpadu.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <Link
-              href="/dashboard/surat-masuk"
-              className="inline-flex items-center gap-2 bg-[#FFB700] hover:bg-[#E5A400] text-[#002855] font-bold text-sm px-4 py-2.5 rounded-xl transition shadow-md"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              Input Surat Masuk
-            </Link>
-            <Link
-              href="/dashboard/arsip"
-              className="inline-flex items-center gap-2 bg-white/10 hover:bg-white/20 text-white border border-white/20 font-medium text-sm px-4 py-2.5 rounded-xl transition"
-            >
-              <Archive className="w-4 h-4 text-[#00AEEF]" />
-              Buka Pusat Arsip
-            </Link>
-          </div>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-[#003D79]">Surat Masuk</h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Pencatatan agenda surat masuk dan arsip lampiran digital.
+          </p>
         </div>
+        <button
+          onClick={openAddModal}
+          className="inline-flex items-center justify-center gap-2 bg-[#003D79] hover:bg-[#002855] text-white font-semibold text-sm px-4 py-2.5 rounded-xl transition shadow-md cursor-pointer"
+        >
+          <Plus className="w-4 h-4 text-[#FFB700]" />
+          Tambah Surat Masuk
+        </button>
       </div>
 
-      {/* Kartu Statistik */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map((item) => {
-          const Icon = item.icon
-          return (
-            <Link
-              key={item.label}
-              href={item.href}
-              className={`bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md transition-all group ${item.accent}`}
-            >
-              <div className="flex items-center justify-between">
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${item.iconBg}`}>
-                  <Icon className="w-5 h-5" />
-                </div>
-                <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#003D79] transition" />
-              </div>
-              <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-4">{item.value}</p>
-              <p className="text-xs font-medium text-slate-500 mt-0.5">{item.label}</p>
-            </Link>
-          )
-        })}
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            placeholder="Cari no. agenda, nomor surat, pengirim, atau perihal..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#003D79]"
+          />
+        </div>
+        <select
+          value={filterStatus}
+          onChange={(e) => setFilterStatus(e.target.value)}
+          className="px-3.5 py-2 text-sm border border-slate-200 rounded-xl bg-white text-slate-700"
+        >
+          <option value="semua">Semua Status</option>
+          <option value="baru">Baru</option>
+          <option value="didisposisi">Didisposisi</option>
+          <option value="selesai">Selesai</option>
+        </select>
       </div>
 
-      {/* Daftar Surat Masuk Terbaru */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-2 h-5 rounded-full bg-[#FFB700]" />
-            <h2 className="font-bold text-[#003D79] text-base">Agenda Surat Masuk Terbaru</h2>
-          </div>
-          <Link
-            href="/dashboard/surat-masuk"
-            className="text-xs font-semibold text-[#003D79] hover:text-[#00AEEF] transition"
-          >
-            Lihat Semua →
-          </Link>
+      {loading ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500 text-sm">
+          <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#003D79]" />
+          Memuat data surat masuk...
         </div>
-
-        {!recentIncoming || recentIncoming.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-500">
-            <FileText className="w-9 h-9 text-slate-300 mx-auto mb-2" />
-            Belum ada agenda surat masuk yang tercatat.
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {recentIncoming.map((letter) => (
-              <div
-                key={letter.id}
-                className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 transition"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-md bg-[#003D79]/10 text-[#003D79]">
-                      {letter.agenda_number}
+      ) : filteredLetters.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
+          <Inbox className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+          <p className="font-semibold text-slate-800">Belum ada surat masuk</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filteredLetters.map((item) => (
+            <div
+              key={item.id}
+              className="bg-white p-5 rounded-2xl border border-slate-200 hover:border-[#003D79]/30 transition flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+            >
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-md bg-[#003D79]/10 text-[#003D79]">
+                    {item.agenda_number}
+                  </span>
+                  <span className="text-xs font-mono text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                    No: {item.letter_number}
+                  </span>
+                  {item.classifications && (
+                    <span className="text-xs px-2 py-0.5 rounded bg-amber-50 text-amber-800">
+                      {item.classifications.code} - {item.classifications.name}
                     </span>
-                    <span className="text-xs text-slate-400">{letter.received_date}</span>
-                  </div>
-                  <p className="font-semibold text-slate-900 text-sm">{letter.subject}</p>
-                  <p className="text-xs text-slate-500">Pengirim: {letter.sender}</p>
+                  )}
+                  <span className="text-xs text-slate-400">• Diterima: {item.received_date}</span>
                 </div>
+                <h3 className="font-bold text-slate-900 text-base">{item.subject}</h3>
+                <p className="text-xs text-slate-500">Pengirim: {item.sender}</p>
+              </div>
 
+              <div className="flex items-center gap-2 shrink-0">
                 <span
-                  className={`self-start sm:self-center inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full capitalize ${
-                    letter.status === 'selesai'
+                  className={`text-xs font-semibold px-3 py-1 rounded-full capitalize ${
+                    item.status === 'selesai'
                       ? 'bg-emerald-50 text-emerald-700'
-                      : letter.status === 'didisposisi'
-                      ? 'bg-[#FFB700]/20 text-[#8A5F00]'
-                      : 'bg-[#00AEEF]/15 text-[#00668E]'
+                      : item.status === 'didisposisi'
+                      ? 'bg-amber-50 text-amber-700'
+                      : 'bg-sky-50 text-sky-700'
                   }`}
                 >
-                  {letter.status === 'selesai' ? (
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                  ) : (
-                    <Clock className="w-3.5 h-3.5" />
-                  )}
-                  {letter.status}
+                  {item.status}
                 </span>
+
+                {item.file_url && (
+                  <a
+                    href={item.file_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-[#003D79]/10 text-[#003D79] hover:bg-[#003D79] hover:text-white transition"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Lampiran
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+
+                <button
+                  onClick={() => handleDelete(item.id)}
+                  className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition cursor-pointer"
+                  title="Hapus"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
-            ))}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {showModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+              <h2 className="text-lg font-bold text-[#003D79]">Catat Surat Masuk</h2>
+              <button
+                onClick={() => setShowModal(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Nomor Agenda *</label>
+                  <input
+                    type="text"
+                    required
+                    value={agendaNumber}
+                    onChange={(e) => setAgendaNumber(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono bg-slate-50 text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Nomor Surat Asli *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="001/INST/XII/2026"
+                    value={letterNumber}
+                    onChange={(e) => setLetterNumber(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Asal / Pengirim Surat *</label>
+                <input
+                  type="text"
+                  required
+                  value={sender}
+                  onChange={(e) => setSender(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Perihal *</label>
+                <input
+                  type="text"
+                  required
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Tanggal Surat *</label>
+                  <input
+                    type="date"
+                    required
+                    value={letterDate}
+                    onChange={(e) => setLetterDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Tanggal Diterima *</label>
+                  <input
+                    type="date"
+                    required
+                    value={receivedDate}
+                    onChange={(e) => setReceivedDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Kode Klasifikasi</label>
+                <select
+                  value={classificationId}
+                  onChange={(e) => setClassificationId(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white text-slate-900"
+                >
+                  <option value="">-- Pilih Klasifikasi --</option>
+                  {classifications.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} - {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Scan / File Surat (PDF / Gambar)
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
+                    onChange={(e) => setFile(e.target.files?.[0] || null)}
+                    className="flex-1 text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#003D79]/10 file:text-[#003D79]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowScanner(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#FFB700] text-[#003D79] hover:bg-[#f0ac00] rounded-lg shrink-0 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" />
+                    Scan Kamera
+                  </button>
+                </div>
+                {file && (
+                  <p className="text-xs text-emerald-700 font-medium mt-1.5">
+                    File siap diunggah: {file.name} ({(file.size / 1024).toFixed(0)} KB)
+                  </p>
+                )}
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#003D79] hover:bg-[#002855] rounded-xl disabled:opacity-60 cursor-pointer"
+                >
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Simpan Surat
+                </button>
+              </div>
+            </form>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      <DocumentScannerModal
+        isOpen={showScanner}
+        onClose={() => setShowScanner(false)}
+        onCaptureComplete={(scannedFile) => setFile(scannedFile)}
+      />
     </div>
   )
 }
